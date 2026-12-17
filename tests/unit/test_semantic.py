@@ -120,3 +120,12 @@ def test_hover_on_tags_and_ttc_names(utf8_mal_parser: Parser):
     )
     line = source.decode().split("\n")[3]
     assert "Exponential(lambda)" in hover_at(utf8_mal_parser, source, 3, line.index("Exponential"))
+
+
+def test_hover_on_field_with_type_selection(utf8_mal_parser: Parser):
+    lines = SOURCE.decode().split("\n")
+    line = next(i for i, text in enumerate(lines) if "hosted[Container]" in text)
+    text = lines[line]
+    for symbol in ("hosted", "Container"):
+        hover = hover_at(utf8_mal_parser, SOURCE, line, text.index(symbol) + 2)
+        assert "asset Container" in hover

@@ -1255,6 +1255,32 @@ def find_documented_node_asset_variable_substitution(
     )
 
 
+def find_typed_field(node: Node, symbol: str, document_uri: str, storage: dict):
+    """
+    In `field[Type]`, the field is hovered like any other field, even though
+    `visit_expr` collapses the expression to the type.
+    Returns None when the node is not such a field.
+    """
+    type_expr = node.parent
+    if type_expr is None or type_expr.type != "asset_expr_type":
+        return None
+    if type_expr.child_by_field_name("expression") != node:
+        return None
+
+    # the fields that lead to this one, e.g. `a.b` in `a.b.field[Type]`
+    chain = []
+    outer = type_expr.parent
+    if (
+        outer is not None
+        and outer.type == "asset_expr_binop"
+        and outer.child_by_field_name("right") == type_expr
+        and outer.child_by_field_name("operator").text == b"."
+    ):
+        visit_expr(expr_cursor(outer.child_by_field_name("left")), chain, document_uri, storage)
+    chain.append(node.text)
+    return find_asset_from_expr(node, symbol, document_uri, storage, chain)
+
+
 def find_documented_node(
     node: Node, symbol: str, document_uri: str = None, storage: dict = None
 ) -> tuple[Node | None, str]:
@@ -1269,6 +1295,9 @@ def find_documented_node(
     """
 
     original_position = (node.start_point, node.end_point)
+
+    if (typed_field := find_typed_field(node, symbol, document_uri, storage)) is not None:
+        return typed_field
 
     while node is not None:
         match node.type:
