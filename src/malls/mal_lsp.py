@@ -20,6 +20,7 @@ from .lsp.utils import (
     send_diagnostics,
     uri_to_path,
 )
+from .ts.semantic import check_document
 from .ts.utils import (
     INCLUDED_FILES_QUERY,
     find_symbol_definition,
@@ -71,6 +72,8 @@ class MALLSPServer(MethodDispatcher):
 
         self.__files = {}
         self.__diagnostics = {}
+        self.__opened = set()
+        self.__had_diagnostics = set()
         self.__workspace_roots: list[str] = []
 
     def start(self) -> None:
@@ -110,7 +113,8 @@ class MALLSPServer(MethodDispatcher):
                 "change": 1,
             },
             "definitionProvider": True,
-            "completionProvider": {},
+            "completionProvider": {"triggerCharacters": ["."]},
+            "codeActionProvider": {"codeActionKinds": ["quickfix"]},
             "hoverProvider": True,
         }
 
@@ -288,10 +292,9 @@ class MALLSPServer(MethodDispatcher):
 
         # if the file has been parsed (e.g. was included by another file)
         # we do not need to parse it again
+        self.__opened.add(doc_uri)
         if doc_uri in self.__files.keys():
-            # the document was already parsed but had errors
-            if doc_uri in self.__diagnostics:
-                send_diagnostics(self.__diagnostics[doc_uri], doc_uri, self.__endpoint)
+            self._publish_diagnostics()
             return
 
         # otherwise, parse it
@@ -310,9 +313,6 @@ class MALLSPServer(MethodDispatcher):
 
         # find all possible errors
         query_for_error_nodes(tree, source_encoded, doc_uri, self.__diagnostics)
-        if doc_uri in self.__diagnostics:
-            # the document was properly opened but had errors
-            send_diagnostics(self.__diagnostics[doc_uri], doc_uri, self.__endpoint)
 
         # obtain the included files
         root_node = tree.root_node
@@ -327,6 +327,51 @@ class MALLSPServer(MethodDispatcher):
         # also load files that include this one (and what they include), otherwise
         # symbols defined in sibling files would not be found
         load_including_files(doc_uri, self.__workspace_roots, self.__files, self.__diagnostics)
+
+        self._publish_diagnostics()
+
+    def _publish_diagnostics(self) -> None:
+        """
+        Sends syntax and semantic diagnostics for every open document. Semantic
+        diagnostics depend on all loaded files, so a change in one file can affect another.
+        """
+        for uri in self.__opened:
+            document = self.__files.get(uri)
+            if document is None:
+                continue
+            try:
+                semantic = check_document(document, self.__files)
+            except Exception:
+                log.exception("Semantic analysis failed for %s", uri)
+                semantic = []
+            diagnostics = self.__diagnostics.get(uri, []) + semantic
+            # stay quiet for clean documents, but do clear diagnostics that were fixed
+            if diagnostics or uri in self.__diagnostics or uri in self.__had_diagnostics:
+                send_diagnostics(diagnostics, uri, self.__endpoint)
+            if diagnostics:
+                self.__had_diagnostics.add(uri)
+            else:
+                self.__had_diagnostics.discard(uri)
+
+    def m_text_document__code_action(self, **params: dict | None) -> list:
+        """Offers the did-you-mean suggestions attached to our diagnostics as quick fixes."""
+        uri = params["textDocument"]["uri"]
+        actions = []
+        for diagnostic in params.get("context", {}).get("diagnostics", []):
+            for suggestion in (diagnostic.get("data") or {}).get("suggestions", []):
+                actions.append(
+                    {
+                        "title": f"Change to '{suggestion}'",
+                        "kind": "quickfix",
+                        "diagnostics": [diagnostic],
+                        "edit": {
+                            "changes": {
+                                uri: [{"range": diagnostic["range"], "newText": suggestion}]
+                            }
+                        },
+                    }
+                )
+        return actions
 
     def m_text_document__did_close(self, **params: dict | None) -> None:
         # Parsed documents are kept, since other files may include them
@@ -356,9 +401,7 @@ class MALLSPServer(MethodDispatcher):
 
         # after changing and reparsing the file, find all possible errors
         query_for_error_nodes(document.tree, document.text, doc_uri, self.__diagnostics)
-        if doc_uri in self.__diagnostics:
-            # the document was properly changed but had errors
-            send_diagnostics(self.__diagnostics[doc_uri], doc_uri, self.__endpoint)
+        self._publish_diagnostics()
 
     def m_text_document__definition(self, **params: dict | None) -> None:
         # validate parameters
@@ -424,7 +467,7 @@ class MALLSPServer(MethodDispatcher):
         position = completion.position
 
         # get completion list
-        completion_list = get_completion_list(self.__files[doc_uri], position)
+        completion_list = get_completion_list(self.__files[doc_uri], position, self.__files)
 
         # For now, the list is complete, so we can just return it.
         # From the documentation:

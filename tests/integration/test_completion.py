@@ -6,7 +6,7 @@ import pytest
 import tree_sitter_mal as ts_mal
 from tree_sitter import Language, Parser
 
-from ..util import build_rpc_message_stream, get_lsp_json, server_output
+from ..util import build_rpc_message_stream, get_lsp_request_response, server_output
 
 pytest_plugins = ["tests.fixtures.lsp.conftest"]
 
@@ -25,13 +25,8 @@ symbols_in_category_hierarchy = [
     "asset",
     "info",
 ]
+# at the start of an association only assets make sense
 symbols_in_associations_hierarchy = [
-    "a",
-    "c",
-    "d",
-    "e",
-    "L",
-    "M",
     "Asset1",
     "Asset2",
 ]
@@ -152,8 +147,7 @@ def test_completion(
     output, ls, *_ = server_output(fixture)
 
     output.seek(0)
-    response = get_lsp_json(output)
-    response = get_lsp_json(output)
+    response = get_lsp_request_response(output)
 
     returned_completion_list = [completion["label"] for completion in response["result"]]
 

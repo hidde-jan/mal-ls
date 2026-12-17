@@ -4,7 +4,7 @@ import typing
 import pytest
 
 from ..fixtures.lsp.goto_definition import FixtureCallback
-from ..util import get_lsp_json, server_output
+from ..util import get_lsp_request_response, server_output
 
 pytest_plugins = ["tests.fixtures.lsp.goto_definition"]
 
@@ -145,8 +145,7 @@ def test_goto_definition(
     output, ls, *_ = server_output(fixture)
 
     output.seek(0)
-    response = get_lsp_json(output)
-    response = get_lsp_json(output)
+    response = get_lsp_request_response(output)
 
     start_point_dict = response["result"]["range"]["start"]
     start_point = (start_point_dict["line"], start_point_dict["character"])
@@ -179,8 +178,7 @@ def test_goto_definition_wrong_symbol(
     output, ls, *_ = server_output(fixture)
 
     output.seek(0)
-    response = get_lsp_json(output)
-    response = get_lsp_json(output)
+    response = get_lsp_request_response(output)
 
     result = response["result"]
 

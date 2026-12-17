@@ -7,6 +7,7 @@ from pylsp_jsonrpc.endpoint import Endpoint
 from tree_sitter import Language, Node, Parser
 from uritools import urisplit
 
+from ..ts.semantic import complete_in_context
 from ..ts.utils import (
     INCLUDED_FILES_QUERY,
     find_comments_function,
@@ -182,9 +183,16 @@ def send_diagnostics(diagnostics: list, file_uri: str, endpoint: Endpoint) -> No
     return
 
 
-def get_completion_list(doc: Document, pos: Position) -> list:
+def get_completion_list(doc: Document, pos: Position, storage: dict | None = None) -> list:
     # convert LSP position to TS point
     point = lsp_to_tree_sitter_position(doc.text, pos)
+
+    # prefer suggestions that fit the context (fields after a `.`, assets in `extends`, ...)
+    if storage is not None:
+        line = doc.text.split(b"\n")[pos.line].decode(errors="replace")
+        contextual = complete_in_context(doc, point, line[: pos.character], storage)
+        if contextual is not None:
+            return contextual
 
     # get completion items
     user_symbols, keywords = find_symbols_in_current_scope(doc.tree.walk(), point)

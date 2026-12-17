@@ -265,6 +265,16 @@ def get_lsp_json(input_: io.BytesIO) -> tuple[dict, int]:
     return json.loads(input_.read(content_length))
 
 
+def get_lsp_request_response(input_: io.BytesIO) -> dict:
+    """The response after `initialize`, ignoring notifications such as diagnostics."""
+    responses = []
+    while len(responses) < 2:
+        message = get_lsp_json(input_)
+        if "id" in message:
+            responses.append(message)
+    return responses[1]
+
+
 class FakeEndpoint(Endpoint):
     """
     Fake `Endpoint` to shadow, stub, and commandeer LSP `Endpoint` functions for testing.

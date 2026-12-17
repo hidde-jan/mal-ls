@@ -1,0 +1,98 @@
+from tree_sitter import Parser
+
+from malls.lsp.classes import Document
+from malls.lsp.models import Position
+from malls.lsp.utils import get_completion_list
+from malls.ts.semantic import check_document
+
+SOURCE = b"""
+category Cat {
+    abstract asset Base {
+        | compromise
+    }
+    asset Server extends Base {
+        let apps = hosted
+        | connect
+            -> hosted.compromise,
+               apps().compromise,
+               hosted[Container].compromise
+    }
+    asset Container extends Base {
+        | escape
+    }
+}
+associations {
+    Server [owner] * <-- Hosting --> * [hosted] Container
+}
+"""
+
+
+def make_storage(parser: Parser, source: bytes, uri: str = "/fake/model.mal") -> dict:
+    return {uri: Document(parser.parse(source), source, uri)}
+
+
+def messages(parser: Parser, source: bytes) -> list[str]:
+    storage = make_storage(parser, source)
+    return [d["message"] for d in check_document(storage["/fake/model.mal"], storage)]
+
+
+def test_valid_model_has_no_diagnostics(utf8_mal_parser: Parser):
+    assert messages(utf8_mal_parser, SOURCE) == []
+
+
+def test_unknown_step_suggests_close_match(utf8_mal_parser: Parser):
+    result = messages(utf8_mal_parser, SOURCE.replace(b"hosted.compromise", b"hosted.compromize"))
+    assert len(result) == 1
+    assert "Unknown field or attack step 'compromize'" in result[0]
+    assert "Did you mean 'compromise'?" in result[0]
+
+
+def test_unknown_assets(utf8_mal_parser: Parser):
+    source = SOURCE.replace(b"extends Base", b"extends Bas").replace(
+        b"* [hosted] Container", b"* [hosted] Contaner"
+    )
+    result = messages(utf8_mal_parser, source)
+    assert any("Unknown asset 'Bas'" in m and "'Base'" in m for m in result)
+    assert any("Unknown asset 'Contaner'" in m and "'Container'" in m for m in result)
+
+
+def test_unknown_include_and_duplicates(utf8_mal_parser: Parser):
+    source = b'include "nope.mal"\n' + SOURCE.replace(
+        b"| connect", b"| connect\n        | connect"
+    ).replace(b"asset Container", b"asset Server {}\n    asset Container")
+    result = messages(utf8_mal_parser, source)
+    assert any("Cannot find included file 'nope.mal'" in m for m in result)
+    assert any("Attack step 'connect' is already defined" in m for m in result)
+    assert any("Asset 'Server' is already defined" in m for m in result)
+
+
+def test_diagnostics_are_skipped_for_documents_with_syntax_errors(utf8_mal_parser: Parser):
+    assert messages(utf8_mal_parser, SOURCE.replace(b"-> hosted", b"-> -> hosted")) == []
+
+
+def complete(parser: Parser, source: bytes, line: int, character: int) -> list[str]:
+    storage = make_storage(parser, source)
+    document = storage["/fake/model.mal"]
+    items = get_completion_list(document, Position(line=line, character=character), storage)
+    return [item["label"] for item in items]
+
+
+def test_completion_after_period_lists_members_of_reached_asset(utf8_mal_parser: Parser):
+    source = SOURCE.replace(b"-> hosted.compromise,", b"-> hosted.,")
+    line = source.decode().split("\n").index("            -> hosted.,")
+    labels = complete(utf8_mal_parser, source, line, len("            -> hosted."))
+    assert set(labels) == {"escape", "compromise", "owner"}
+
+
+def test_completion_of_first_segment_lists_fields_steps_and_variables(utf8_mal_parser: Parser):
+    source = SOURCE.replace(b"-> hosted.compromise,", b"-> ,")
+    line = source.decode().split("\n").index("            -> ,")
+    labels = complete(utf8_mal_parser, source, line, len("            -> "))
+    assert {"hosted", "connect", "compromise", "apps()"} <= set(labels)
+
+
+def test_completion_in_extends_lists_assets(utf8_mal_parser: Parser):
+    source = SOURCE.replace(b"asset Server extends Base {", b"asset Server extends \n{")
+    line = source.decode().split("\n").index("    asset Server extends ")
+    labels = complete(utf8_mal_parser, source, line, len("    asset Server extends "))
+    assert set(labels) == {"Base", "Server", "Container"}

@@ -3,7 +3,7 @@ import typing
 
 import pytest
 
-from ..util import build_rpc_message_stream, get_lsp_json, server_output
+from ..util import build_rpc_message_stream, get_lsp_request_response, server_output
 
 parameters = [
     (6, 11),
@@ -141,8 +141,7 @@ def test_hover(
     output, *_ = server_output(fixture)
 
     output.seek(0)
-    response = get_lsp_json(output)
-    response = get_lsp_json(output)
+    response = get_lsp_request_response(output)
 
     assert file_fixture.read().decode() == response["result"]["contents"]["value"]
 
