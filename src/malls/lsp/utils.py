@@ -46,7 +46,9 @@ def recursive_parsing(
 
     while captures:
         # build file path
-        file_name = os.path.join(uri_prec, captures.pop(0).text.decode().strip('"'))
+        file_name = os.path.normpath(
+            os.path.join(uri_prec, captures.pop(0).text.decode().strip('"'))
+        )
 
         # if the file has already been processed, ignore it
         # (this can happen if file A was opened with a didOpen notification
@@ -79,11 +81,80 @@ def recursive_parsing(
         included_file_node = included_file_document.tree.root_node
         new_captures = run_query(included_file_node, INCLUDED_FILES_QUERY)
         if new_captures:
+            # includes are relative to the file that contains them
             recursive_parsing(
-                uri_prec, new_captures["file_name"], storage, included_file_uri, diagnostics_storage
+                os.path.dirname(included_file_uri),
+                new_captures["file_name"],
+                storage,
+                included_file_uri,
+                diagnostics_storage,
             )
 
     return storage
+
+
+def _included_paths(source: bytes, directory: str) -> list[str]:
+    captures = run_query(PARSER.parse(source).root_node, INCLUDED_FILES_QUERY)
+    if not captures:
+        return []
+    return [
+        os.path.normpath(os.path.join(directory, node.text.decode().strip('"')))
+        for node in captures["file_name"]
+    ]
+
+
+def load_including_files(
+    doc_path: str, workspace_roots: list[str], storage: dict, diagnostics_storage: dict
+) -> None:
+    """
+    Files are only known to the server if they were opened or included by an opened file.
+    A file such as `assets.mal` is usually included by a main file that is never opened, so
+    the other files that main file includes (e.g. the associations) would be invisible.
+    This finds the `.mal` files in the workspace that (transitively) include `doc_path`
+    and parses them, together with everything they include.
+    """
+
+    roots = workspace_roots or [os.path.dirname(doc_path)]
+
+    included_by: dict[str, set[str]] = {}
+    for root in roots:
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".") and d != "node_modules"]
+            for filename in filenames:
+                if not filename.endswith(".mal"):
+                    continue
+                path = os.path.normpath(os.path.join(dirpath, filename))
+                try:
+                    with open(path, "rb") as file:
+                        source = file.read()
+                except OSError:
+                    continue
+                for included in _included_paths(source, dirpath):
+                    included_by.setdefault(included, set()).add(path)
+
+    # walk up the include graph from the opened file
+    ancestors: set[str] = set()
+    pending = [doc_path]
+    while pending:
+        for includer in included_by.get(pending.pop(), ()):
+            if includer not in ancestors:
+                ancestors.add(includer)
+                pending.append(includer)
+
+    for ancestor in sorted(ancestors):
+        if ancestor in storage:
+            continue
+        with open(ancestor, "rb") as file:
+            source = file.read()
+        tree = PARSER.parse(source)
+        storage[ancestor] = Document(tree, source, ancestor)
+        recursive_parsing(
+            os.path.dirname(ancestor),
+            [*(run_query(tree.root_node, INCLUDED_FILES_QUERY) or {}).get("file_name", [])],
+            storage,
+            ancestor,
+            diagnostics_storage,
+        )
 
 
 def path_to_uri(filepath: str) -> str:

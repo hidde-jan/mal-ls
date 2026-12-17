@@ -14,6 +14,7 @@ from .lsp.fsm import LifecycleFSM
 from .lsp.utils import (
     get_completion_list,
     get_hover_info,
+    load_including_files,
     path_to_uri,
     recursive_parsing,
     send_diagnostics,
@@ -70,6 +71,7 @@ class MALLSPServer(MethodDispatcher):
 
         self.__files = {}
         self.__diagnostics = {}
+        self.__workspace_roots: list[str] = []
 
     def start(self) -> None:
         """Starts the language server."""
@@ -125,7 +127,7 @@ class MALLSPServer(MethodDispatcher):
             return super().__getitem__(_method_to_string(item))
         except Exception as e:
             # Log and rethrow, cannot do anything if the method isn't known
-            log.error(f"Error attempting to reach method `{item}`:", str(e))
+            log.error("Error attempting to reach method `%s`: %r", item, e)
             raise e
 
     @property
@@ -165,6 +167,11 @@ class MALLSPServer(MethodDispatcher):
     def _process_initialize_parameters(self, parameters: models.InitializeParams):
         if parameters.trace:
             self._change_trace_value(parameters.trace)
+
+        if parameters.workspace_folders:
+            self.__workspace_roots = [uri_to_path(f.uri) for f in parameters.workspace_folders]
+        elif parameters.root_uri:
+            self.__workspace_roots = [uri_to_path(parameters.root_uri)]
 
     # leave capabilities and response as dict for now, replace with explicit class/type later
     def m_initialize(self, **params: dict | None) -> dict:
@@ -317,7 +324,12 @@ class MALLSPServer(MethodDispatcher):
                 path_prec, captures["file_name"], self.__files, doc_uri, self.__diagnostics
             )
 
-        # with the opened file and included files parsed, we are done
+        # also load files that include this one (and what they include), otherwise
+        # symbols defined in sibling files would not be found
+        load_including_files(doc_uri, self.__workspace_roots, self.__files, self.__diagnostics)
+
+    def m_text_document__did_close(self, **params: dict | None) -> None:
+        # Parsed documents are kept, since other files may include them
         return
 
     def m_text_document__did_change(self, **params: dict | None) -> None:

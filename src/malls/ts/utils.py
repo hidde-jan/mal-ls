@@ -693,11 +693,23 @@ def bfs_search(doc: str, query: Query, key: str, symbol: str, storage: dict):
     # for that, we will use a BFS (breadth-first search)
     included_files = copy.copy(storage[doc].included_files)
 
+    visited = {doc}
     while included_files:
         file = included_files.pop(0)
+        if file.uri in visited:
+            continue
+        visited.add(file.uri)
         if (result := search_match(file, query, key, symbol)) is not None:
             return (result, file)
         included_files.extend(copy.copy(storage[file.uri].included_files))
+
+    # Includes are textual, so definitions can also live in files that are not
+    # reachable from `doc` (e.g. a sibling included by a common parent file).
+    for file in storage.values():
+        if file.uri in visited:
+            continue
+        if (result := search_match(file, query, key, symbol)) is not None:
+            return (result, file)
 
     return (None, file)
 
@@ -793,6 +805,17 @@ def find_symbol_definition_variable_substitution(
             return (captures["variable_declaration"][0], document_uri)
 
 
+def expr_cursor(node: Node):
+    """
+    Cursor on the first component of an expression. For a parenthesized expression
+    this is the inner expression, since a cursor rooted at `(` cannot reach it.
+    """
+    first = node.children[0]
+    if first.type == "(":
+        first = node.children[1]
+    return first.walk()
+
+
 def visit_expr(cursor, found, document_uri: str = None, storage: dict = None):
     r"""
     Given a complex expression, this function will be able to partition it
@@ -804,7 +827,9 @@ def visit_expr(cursor, found, document_uri: str = None, storage: dict = None):
     if cursor.node.type == "identifier":
         found.append(cursor.node.text)
     elif cursor.node.text == b"(":
-        cursor.goto_next_sibling()
+        # a cursor rooted at the parenthesis cannot move to its siblings
+        if not cursor.goto_next_sibling():
+            return
         visit_expr(cursor, found, document_uri, storage)
         cursor.goto_next_sibling()
     elif cursor.node.type == "asset_variable_substitution":
@@ -888,6 +913,8 @@ def find_asset_from_association(
         result, _ = bfs_search(
             document_uri, FIND_ASSET_DECLARATION, "asset_declaration", extended_asset_name, storage
         )
+        if result is None:
+            return (None, document_uri)
         return find_asset_from_association(
             result, extended_asset_name, field_name, document_uri, storage
         )
@@ -927,7 +954,7 @@ def find_asset_from_expr(node: Node, symbol: str, document_uri: str, storage: di
     # This will make it easier to follow the chain of expressions
     if not assets:
         assets = []
-        visit_expr(node.children[0].walk(), assets, document_uri, storage)
+        visit_expr(expr_cursor(node), assets, document_uri, storage)
 
     # with this list we can easily follow the chain of associations.
     # We start with the current asset and find an association that contains
@@ -1001,7 +1028,7 @@ def find_symbol_reaching(
     else:
         # otherwise, it's an attack step
         assets = []
-        visit_expr(node.children[0].walk(), assets, document_uri, storage)
+        visit_expr(expr_cursor(node), assets, document_uri, storage)
         assets.pop(-1)  # remove last element (which is the attack step)
         # get the asset where the attack step is defined (last element)
         if assets:  # go down the chain
@@ -1012,22 +1039,50 @@ def find_symbol_reaching(
                 node, asset_name, document_uri, storage, assets
             )
         else:
-            asset = node.parent.parent.parent  # go to asset
+            asset = node
+            while asset is not None and asset.type != "asset_declaration":
+                asset = asset.parent
             result_file = document_uri
-        # and finally find the attack step declaration
-        query = Query(
-            MAL_LANGUAGE,
-            f"""
-            (attack_step
-                id: (identifier) @name
-                (#eq? @name "{symbol.decode()}")
-            ) @attack_step
-            """,
-        )
+        if asset is None:
+            return (None, document_uri)
+        # and finally find the attack step declaration, in the asset or its ancestors
+        return find_attack_step_in_hierarchy(asset, symbol, result_file, storage)
+
+
+def find_attack_step_in_hierarchy(asset: Node, symbol: bytes, document_uri: str, storage: dict):
+    """
+    Finds the attack step `symbol` in an asset declaration, going up the
+    extended assets when the asset itself does not declare it.
+    """
+    query = Query(
+        MAL_LANGUAGE,
+        f"""
+        (attack_step
+            id: (identifier) @name
+            (#eq? @name "{symbol.decode()}")
+        ) @attack_step
+        """,
+    )
+    visited = set()
+    while asset is not None and (document_uri, asset.start_byte) not in visited:
+        visited.add((document_uri, asset.start_byte))
         if captures := run_query(asset, query):
-            node = captures["attack_step"][0]
-            return (node, result_file)
-        return (None, document_uri)
+            return (captures["attack_step"][0], document_uri)
+        extended = run_query(asset, FIND_EXTENDED_ASSET)
+        if not extended:
+            break
+        results = bfs_search(
+            document_uri,
+            FIND_ASSET_DECLARATION,
+            "asset_declaration",
+            extended["identifier_node"][0].text,
+            storage,
+        )
+        if not results:
+            break
+        asset, file = results
+        document_uri = file.uri
+    return (None, document_uri)
 
 
 def find_symbol_definition_association(
@@ -1155,73 +1210,25 @@ def query_for_error_nodes(tree: Tree, text: str, doc_uri: str, notification_stor
     return
 
 
-def find_meta_comment_category_declaration(node: Node) -> list:
-    """
-    In a category declaration, we will try to find if the node has
-    any meta information and, if so, return it.
-    """
-    meta_info = []
-    for children in node.children_by_field_name("meta"):
-        meta_info.append(children)
-
-    return meta_info
-
-
-def find_meta_comment_asset_declaration(node: Node) -> list:
-    """
-    In an asset declaration, we will try to find if the node has
-    any meta information and, if so, return it.
-    """
-    meta_info = []
-    for children in node.children_by_field_name("meta"):
-        meta_info.append(children)
-
-    return meta_info
-
-
-def find_meta_comment_attack_step(node: Node) -> list:
-    """
-    In an attack step, we will try to find if the node has
-    any meta information and, if so, return it.
-    """
-    meta_info = []
-    for children in node.children_by_field_name("meta"):
-        meta_info.append(children)
-
-    return meta_info
-
-
-def find_meta_comment_asset_variable(
+def find_documented_node_asset_variable(
     node: Node, symbol: str, document_uri: str, storage: dict
-) -> list:
+) -> tuple[Node | None, str]:
     """
     In an asset variable, we will follow the expression
     chain and get the asset where the symbol is defined.
-    Once we have it, we just have to obtain the meta
-    comments it contains
     """
-    asset, _ = find_asset_from_expr(
+    return find_asset_from_expr(
         node.child_by_field_name("value"), symbol, document_uri, storage, []
     )
 
-    if not asset:
-        return []
 
-    meta_info = []
-    for children in asset.children_by_field_name("meta"):
-        meta_info.append(children)
-
-    return meta_info
-
-
-def find_meta_comment_asset_variable_subsitution(
+def find_documented_node_asset_variable_substitution(
     node: Node, symbol: str, document_uri: str, storage: dict
-) -> list:
+) -> tuple[Node | None, str]:
     """
     In an asset variable substition, we will have to first find
     where the variable is defined. Afterwards, follow the expression
-    chain and get the asset referenced by the variable. Once we have
-    it, we just have to obtain the meta comments it contains.
+    chain and get the asset referenced by the variable.
     """
 
     # find where the variable is defined
@@ -1231,85 +1238,30 @@ def find_meta_comment_asset_variable_subsitution(
 
     if variable_node is None:
         # in case the variable is not defined anywhere
-        return []
+        return (None, document_uri)
 
     # divide the expression
     assets = []
-    visit_expr(variable_node.children[-1].children[0].walk(), assets, document_uri, storage)
+    visit_expr(expr_cursor(variable_node.children[-1]), assets, document_uri, storage)
+    if not assets:
+        return (None, document_uri)
 
     # obtain the last expression component (so we find the asset referenced by the variable)
     asset_symbol = assets[-1]
 
     # find the asset the variable refers to
-    asset, _ = find_asset_from_expr(
+    return find_asset_from_expr(
         variable_node.child_by_field_name("value"), asset_symbol, document_uri, storage, assets
     )
 
-    if not asset:
-        # in case the asset is not found
-        return []
 
-    # otherwise get the meta corresponding to that asset
-    meta_info = []
-    for children in asset.children_by_field_name("meta"):
-        meta_info.append(children)
-
-    return meta_info
-
-
-def find_meta_comment_asset_expr(
-    node: Node, symbol: str, document_uri: str, storage: dict, pos: tuple
-) -> list:
-    """
-    In an asset expr, we can simply find where the asset mentioned by the symbol is defined
-    (via the expression chain) and find the needed meta comments.
-    """
-
-    # find asset from expression
-    asset, _ = find_symbol_reaching(node, symbol, pos, document_uri, storage)
-
-    if not asset:
-        # in case the asset is not found
-        return []
-
-    # otherwise get the meta corresponding to that asset
-    meta_info = []
-    for children in asset.children_by_field_name("meta"):
-        meta_info.append(children)
-
-    return meta_info
-
-
-def find_meta_comment_association(
-    node: Node, symbol: str, document_uri: str, storage: dict
-) -> list:
-    """
-    In an association, we can call the auxiliary `find_symbol_definition_association`
-    which will find the asset referenced by the symbol or the current node otherwise,
-    from which we can find the corresponding meta.
-    """
-
-    # find the node where the meta is defined (either the current node or an asset node)
-    result_node, _ = find_symbol_definition_association(node, symbol, document_uri, storage)
-
-    if not result_node:
-        # in case the asset is not found
-        return []
-
-    # otherwise get the meta corresponding to that asset
-    meta_info = []
-    for children in result_node.children_by_field_name("meta"):
-        meta_info.append(children)
-
-    return meta_info
-
-
-def find_meta_comment_function(
+def find_documented_node(
     node: Node, symbol: str, document_uri: str = None, storage: dict = None
-) -> list:
+) -> tuple[Node | None, str]:
     """
-    Given a node and a symbol, this function will find the point
-    where that symbol is defined.
+    Given a node and a symbol, this function will find the declaration that
+    documents that symbol (its comments and meta information), together with
+    the file where that declaration is.
 
     Since the node can be of any type, we need to go up the parent
     tree until we find a parent from which we can extract relevant
@@ -1318,31 +1270,38 @@ def find_meta_comment_function(
 
     original_position = (node.start_point, node.end_point)
 
-    while True:
+    while node is not None:
         match node.type:
-            case "category_declaration":
-                return find_meta_comment_category_declaration(node)
-            case "asset_declaration":
-                return find_meta_comment_asset_declaration(node)
-            case "attack_step":
-                return find_meta_comment_attack_step(node)
+            case "category_declaration" | "asset_declaration" | "attack_step":
+                return (node, document_uri)
             case "asset_variable":
-                return find_meta_comment_asset_variable(node, symbol, document_uri, storage)
+                return find_documented_node_asset_variable(node, symbol, document_uri, storage)
             case "asset_variable_substitution":
-                return find_meta_comment_asset_variable_subsitution(
+                return find_documented_node_asset_variable_substitution(
                     node, symbol, document_uri, storage
                 )
             case "asset_expr":
-                return find_meta_comment_asset_expr(
-                    node, symbol, document_uri, storage, original_position
-                )
+                # the asset mentioned by the symbol, found via the expression chain
+                return find_symbol_reaching(node, symbol, original_position, document_uri, storage)
             case "association":
-                return find_meta_comment_association(node, symbol, document_uri, storage)
+                # either the asset referenced by the symbol or the association itself
+                return find_symbol_definition_association(node, symbol, document_uri, storage)
             case _:
                 node = node.parent  # go to parent if no info proved relevant
-        # terminate if there are no more parents
-        if node is None:
-            return []
+
+    return (None, document_uri)
+
+
+def find_meta_comment_function(
+    node: Node, symbol: str, document_uri: str = None, storage: dict = None
+) -> list:
+    """
+    Finds the meta information of the declaration documenting the given symbol.
+    """
+    documented_node, _ = find_documented_node(node, symbol, document_uri, storage)
+    if documented_node is None:
+        return []
+    return list(documented_node.children_by_field_name("meta"))
 
 
 def find_comments_function(
@@ -1379,6 +1338,9 @@ def find_comments_function(
         filter(lambda item: item.start_point.row < start_row, captures["comment_node"]),
         key=lambda item: item.start_point.row,
     )
+
+    if not sorted_comments:
+        return []  # no comments above the symbol
 
     comments = [sorted_comments[0]]
     previous_row = sorted_comments[0].end_point.row
