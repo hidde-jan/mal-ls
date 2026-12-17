@@ -17,6 +17,7 @@ from ..ts.utils import (
     query_for_error_nodes,
     run_query,
 )
+from .builtin_docs import tag_hover, ttc_hover
 from .classes import Document
 from .models import Position
 
@@ -269,6 +270,24 @@ def build_markdown_signature(node: Node) -> str:
     return "\n".join(blocks)
 
 
+def builtin_hover(node: Node) -> str | None:
+    """Hover for `@tags` and TTC names, which are not declared anywhere."""
+    parent = node.parent
+    if parent is None:
+        return None
+    name = node.text.decode()
+    is_tag = parent.type == "attack_step" and any(
+        tag.id == node.id for tag in parent.children_by_field_name("tag")
+    )
+    if is_tag:
+        return tag_hover(name)
+    if parent.type == "ttc" or (
+        parent.type == "ttc_distribution" and parent.child_by_field_name("id") == node
+    ):
+        return ttc_hover(name)
+    return None
+
+
 def get_hover_info(doc: Document, pos: Position, storage: dict) -> str:
     # convert LSP position to TS point
     point = lsp_to_tree_sitter_position(doc.text, pos)
@@ -281,6 +300,9 @@ def get_hover_info(doc: Document, pos: Position, storage: dict) -> str:
     node = cursor.node
     if node.type != "identifier":
         return ""  # we can only find comments for identifiers
+
+    if (builtin := builtin_hover(node)) is not None:
+        return builtin
 
     documented_node, documented_uri = find_documented_node(node, node.text, doc.uri, storage)
     if documented_node is None:

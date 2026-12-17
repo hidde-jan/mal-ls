@@ -2,7 +2,7 @@ from tree_sitter import Parser
 
 from malls.lsp.classes import Document
 from malls.lsp.models import Position
-from malls.lsp.utils import get_completion_list
+from malls.lsp.utils import get_completion_list, get_hover_info
 from malls.ts.semantic import check_document
 
 SOURCE = b"""
@@ -96,3 +96,27 @@ def test_completion_in_extends_lists_assets(utf8_mal_parser: Parser):
     line = source.decode().split("\n").index("    asset Server extends ")
     labels = complete(utf8_mal_parser, source, line, len("    asset Server extends "))
     assert set(labels) == {"Base", "Server", "Container"}
+
+
+def hover_at(parser: Parser, source: bytes, line: int, character: int) -> str:
+    storage = make_storage(parser, source)
+    document = storage["/fake/model.mal"]
+    return get_hover_info(document, Position(line=line, character=character), storage)
+
+
+def test_hover_on_tags_and_ttc_names(utf8_mal_parser: Parser):
+    source = b"""category C {
+    asset A {
+        | s @hidden @custom [VeryHardAndUncertain]
+        | t [Exponential(0.1)]
+    }
+}
+"""
+    line = source.decode().split("\n")[2]
+    assert "Attack step modifier" in hover_at(utf8_mal_parser, source, 2, line.index("hidden"))
+    assert "no built-in meaning" in hover_at(utf8_mal_parser, source, 2, line.index("custom"))
+    assert "Exponential(0.01) * Bernoulli(0.5)" in hover_at(
+        utf8_mal_parser, source, 2, line.index("VeryHard")
+    )
+    line = source.decode().split("\n")[3]
+    assert "Exponential(lambda)" in hover_at(utf8_mal_parser, source, 3, line.index("Exponential"))
