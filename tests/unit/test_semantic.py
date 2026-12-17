@@ -2,7 +2,7 @@ from tree_sitter import Parser
 
 from malls.lsp.classes import Document
 from malls.lsp.models import Position
-from malls.lsp.utils import get_completion_list, get_hover_info
+from malls.lsp.utils import get_completion_list, get_document_links, get_hover_info
 from malls.ts.semantic import check_document
 
 SOURCE = b"""
@@ -129,3 +129,17 @@ def test_hover_on_field_with_type_selection(utf8_mal_parser: Parser):
     for symbol in ("hosted", "Container"):
         hover = hover_at(utf8_mal_parser, SOURCE, line, text.index(symbol) + 2)
         assert "asset Container" in hover
+
+
+def test_include_links_point_to_existing_files(tmp_path, utf8_mal_parser: Parser):
+    (tmp_path / "other.mal").write_text("")
+    source = b'include "other.mal"\ninclude "missing.mal"\n'
+    uri = str(tmp_path / "main.mal")
+    document = Document(utf8_mal_parser.parse(source), source, uri)
+
+    links = get_document_links(document)
+
+    assert len(links) == 1
+    assert links[0]["target"].endswith("/other.mal")
+    assert links[0]["range"]["start"] == {"line": 0, "character": 9}
+    assert links[0]["range"]["end"] == {"line": 0, "character": 18}

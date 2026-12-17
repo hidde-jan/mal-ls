@@ -13,6 +13,7 @@ from .lsp.enums import ErrorCodes, MarkupKind, PositionEncodingKind, TraceValue
 from .lsp.fsm import LifecycleFSM
 from .lsp.utils import (
     get_completion_list,
+    get_document_links,
     get_hover_info,
     load_including_files,
     path_to_uri,
@@ -116,6 +117,7 @@ class MALLSPServer(MethodDispatcher):
             "completionProvider": {"triggerCharacters": ["."]},
             "codeActionProvider": {"codeActionKinds": ["quickfix"]},
             "hoverProvider": True,
+            "documentLinkProvider": {"resolveProvider": False},
         }
 
         log.debug("Server capabilities: %s", capabilities)
@@ -372,6 +374,11 @@ class MALLSPServer(MethodDispatcher):
                     }
                 )
         return actions
+
+    def m_text_document__document_link(self, **params: dict | None) -> list:
+        """Makes the files in include declarations clickable."""
+        doc = self.__files.get(uri_to_path(params["textDocument"]["uri"]))
+        return get_document_links(doc) if doc else []
 
     def m_text_document__did_close(self, **params: dict | None) -> None:
         # Parsed documents are kept, since other files may include them

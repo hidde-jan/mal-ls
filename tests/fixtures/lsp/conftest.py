@@ -131,6 +131,7 @@ def initalize_response(
                 "completionProvider": {"triggerCharacters": ["."]},
                 "codeActionProvider": {"codeActionKinds": ["quickfix"]},
                 "hoverProvider": True,
+                "documentLinkProvider": {"resolveProvider": False},
             },
             # TODO: Replace with values from an actual server instance (e.g. via instance.server_info())  # noqa: E501
             "serverInfo": {"name": "mal-language-server"},

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import tree_sitter_mal as ts_mal
 from pylsp_jsonrpc.endpoint import Endpoint
-from tree_sitter import Language, Node, Parser
+from tree_sitter import Language, Node, Parser, Point
 from uritools import urisplit
 
 from ..ts.semantic import complete_in_context
@@ -16,6 +16,7 @@ from ..ts.utils import (
     lsp_to_tree_sitter_position,
     query_for_error_nodes,
     run_query,
+    tree_sitter_to_lsp_position,
 )
 from .builtin_docs import tag_hover, ttc_hover
 from .classes import Document
@@ -286,6 +287,31 @@ def builtin_hover(node: Node) -> str | None:
     ):
         return ttc_hover(name)
     return None
+
+
+def get_document_links(doc: Document) -> list[dict]:
+    """Links for the file names in `include` declarations that point to existing files."""
+    captures = run_query(doc.tree.root_node, INCLUDED_FILES_QUERY)
+    links = []
+    for string in captures.get("file_name", []):
+        target = os.path.normpath(
+            os.path.join(os.path.dirname(doc.uri), string.text.decode().strip('"'))
+        )
+        if not Path(target).is_file():
+            continue
+        # leave out the quotes so only the file name is underlined
+        start = Point(string.start_point.row, string.start_point.column + 1)
+        end = Point(string.end_point.row, string.end_point.column - 1)
+        links.append(
+            {
+                "range": {
+                    "start": tree_sitter_to_lsp_position(doc.text, start).model_dump(),
+                    "end": tree_sitter_to_lsp_position(doc.text, end).model_dump(),
+                },
+                "target": path_to_uri(target),
+            }
+        )
+    return links
 
 
 def get_hover_info(doc: Document, pos: Position, storage: dict) -> str:
