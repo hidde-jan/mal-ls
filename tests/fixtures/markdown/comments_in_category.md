@@ -1,6 +1,11 @@
-## **Meta comments**
-- **developer**: "dev cat"
-- **modeler**: "mod cat"
+```mal
+category Example
+```
+
 ---
-## **Comments**
- category comment
+
+category comment
+
+**developer**: dev cat
+
+**modeler**: mod cat

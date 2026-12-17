@@ -1,6 +1,14 @@
-## **Meta comments**
-- **developer**: "dev asset"
-- **modeler**: "mod asset"
+```mal
+Example
+```
+```mal
+abstract asset Asset1
+```
+
 ---
-## **Comments**
- asset1 comment
+
+asset1 comment
+
+**developer**: dev asset
+
+**modeler**: mod asset

@@ -1,6 +1,14 @@
-## **Meta comments**
-- **developer**: "dev asset5"
-- **modeler**: "mod asset5"
+```mal
+Example
+```
+```mal
+asset Asset5 extends Asset4
+```
+
 ---
-## **Comments**
-      MULTI-LINE     
+
+MULTI-LINE
+
+**developer**: dev asset5
+
+**modeler**: mod asset5

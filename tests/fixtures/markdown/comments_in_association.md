@@ -1,5 +1,9 @@
-## **Meta comments**
-- **developer**: "some info"
+```mal
+Asset1 [a] * <-- L --> * [c] Asset2
+```
+
 ---
-## **Comments**
- association1 comment
+
+association1 comment
+
+**developer**: some info

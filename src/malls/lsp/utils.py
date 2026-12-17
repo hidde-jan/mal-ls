@@ -10,7 +10,7 @@ from uritools import urisplit
 from ..ts.utils import (
     INCLUDED_FILES_QUERY,
     find_comments_function,
-    find_meta_comment_function,
+    find_documented_node,
     find_symbols_in_current_scope,
     lsp_to_tree_sitter_position,
     query_for_error_nodes,
@@ -199,31 +199,66 @@ def get_completion_list(doc: Document, pos: Position) -> list:
     return completion_list
 
 
-def build_markdown_meta_comments(meta_comments: list[Node]):
-    markdown = ""
+def build_markdown_meta_comments(meta_comments: list[Node]) -> str:
+    entries = []
     for meta_comment in meta_comments:
         meta_id = meta_comment.child_by_field_name("id").text.decode()
         meta_info = meta_comment.child_by_field_name("info").text.decode()
-        markdown += f"- **{meta_id}**: {meta_info}\n"
-    return markdown
+        meta_info = meta_info.removeprefix('"').removesuffix('"').replace('\\"', '"')
+        entries.append(f"**{meta_id}**: {meta_info}")
+    return "\n\n".join(entries)
 
 
-def sanitize_comment(comment: str):
-    sanitized_comment = ""
-    for line in comment:
-        line = line.lstrip("/*")
-        line = line.lstrip("*")
-        line = line.lstrip("//")
-        line = line.rstrip("*/")
-        sanitized_comment += line if line != "\n" else ""
-    return sanitized_comment
+def sanitize_comment(comment: str) -> list[str]:
+    """Strips the comment delimiters and returns the text lines."""
+    lines = []
+    for line in comment.strip().removeprefix("/*").removesuffix("*/").splitlines():
+        line = line.strip().removeprefix("//").removeprefix("*").strip()
+        if line:
+            lines.append(line)
+    return lines
 
 
-def build_markdown_comments(comments: list[Node]):
-    markdown = ""
+def build_markdown_comments(comments: list[Node]) -> str:
+    lines = []
     for comment in comments:
-        markdown += f"{sanitize_comment(comment.text.decode())}\n"
-    return markdown
+        lines.extend(sanitize_comment(comment.text.decode()))
+    # two trailing spaces make markdown keep the line breaks
+    return "  \n".join(lines)
+
+
+def build_markdown_signature(node: Node) -> str:
+    """Code blocks with where the declaration lives and its declaration line."""
+    text = node.text.decode()
+    if node.type == "association":
+        # leave out the meta information that can follow the association
+        right_id = node.child_by_field_name("right_id")
+        declaration = text[: right_id.end_byte - node.start_byte]
+    elif node.type in ("asset_declaration", "category_declaration"):
+        # the header up to the meta information or body, on a single line
+        meta_ids = {meta.id for meta in node.children_by_field_name("meta")}
+        header = []
+        for child in node.children:
+            if child.id in meta_ids or child.type == "{":
+                break
+            if child.type != "comment":
+                header.append(child.text.decode())
+        declaration = " ".join(header)
+    else:
+        declaration = text.splitlines()[0].strip().removesuffix("{").strip()
+
+    parents = []
+    parent = node.parent
+    while parent is not None:
+        if parent.type in ("asset_declaration", "category_declaration"):
+            parents.append(parent.child_by_field_name("id").text.decode())
+        parent = parent.parent
+
+    blocks = []
+    if parents:
+        blocks.append(f"```mal\n{'.'.join(reversed(parents))}\n```")
+    blocks.append(f"```mal\n{declaration}\n```")
+    return "\n".join(blocks)
 
 
 def get_hover_info(doc: Document, pos: Position, storage: dict) -> str:
@@ -239,19 +274,24 @@ def get_hover_info(doc: Document, pos: Position, storage: dict) -> str:
     if node.type != "identifier":
         return ""  # we can only find comments for identifiers
 
-    # TODO write better hover info
+    documented_node, documented_uri = find_documented_node(node, node.text, doc.uri, storage)
+    if documented_node is None:
+        return ""
 
-    # get meta comments
-    meta_title = "## **Meta comments**\n"
-    meta_comments = find_meta_comment_function(node, node.text, doc.uri, storage)
-    meta_markdown = build_markdown_meta_comments(meta_comments)
+    # comments are attached to the line of the name, which is not always the first line
+    anchor = documented_node.child_by_field_name("id") or documented_node
+    comments = find_comments_function(anchor, anchor.text, documented_uri, storage)
+    meta_comments = documented_node.children_by_field_name("meta")
 
-    # get regular comments
-    comments_title = "## **Comments**\n"
-    comments = find_comments_function(node, node.text, doc.uri, storage)
-    comments_markdown = build_markdown_comments(comments)
+    # the description first, then the meta entries
+    documentation = "\n\n".join(
+        section
+        for section in (
+            build_markdown_comments(comments),
+            build_markdown_meta_comments(meta_comments),
+        )
+        if section
+    )
 
-    if meta_markdown and comments_markdown:
-        return meta_title + meta_markdown + "---\n" + comments_title + comments_markdown
-
-    return meta_title + meta_markdown if meta_markdown else comments_title + comments_markdown
+    signature = build_markdown_signature(documented_node)
+    return f"{signature}\n\n---\n\n{documentation}" if documentation else signature

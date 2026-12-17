@@ -445,6 +445,10 @@ class MALLSPServer(MethodDispatcher):
         # get completion list
         hover_content = get_hover_info(self.__files[doc_uri], position, self.__files)
 
+        # nothing to show, so no hover popup
+        if not hover_content:
+            return None
+
         return {
             "contents": {
                 "kind": MarkupKind.Markdown,

@@ -1,6 +1,14 @@
-## **Meta comments**
-- **developer**: "dev attack_step"
-- **modeler**: "mod attack_step"
+```mal
+Example.Asset1
+```
+```mal
+| compromise
+```
+
 ---
-## **Comments**
- attack_step comment
+
+attack_step comment
+
+**developer**: dev attack_step
+
+**modeler**: mod attack_step
