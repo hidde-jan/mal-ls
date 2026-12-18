@@ -8,7 +8,9 @@ from pylsp_jsonrpc.endpoint import Endpoint
 from pylsp_jsonrpc.streams import JsonRpcStreamReader, JsonRpcStreamWriter
 from tree_sitter import Language, Parser
 
-from .format import FormatError, format_source, load_config
+from .config import ConfigError, LintConfig, load_config
+from .format import FormatError, format_source
+from .lint import lint_document
 from .lsp import enums, models
 from .lsp.classes import Document
 from .lsp.enums import ErrorCodes, MarkupKind, PositionEncodingKind, TraceValue
@@ -335,6 +337,14 @@ class MALLSPServer(MethodDispatcher):
 
         self._publish_diagnostics()
 
+    @staticmethod
+    def _lint_config(path: str) -> LintConfig:
+        try:
+            return load_config(Path(path)).lint
+        except ConfigError as error:
+            log.warning("Using the default lint rules: %s", error)
+            return LintConfig()
+
     def _publish_diagnostics(self) -> None:
         """
         Sends syntax and semantic diagnostics for every open document. Semantic
@@ -346,6 +356,7 @@ class MALLSPServer(MethodDispatcher):
                 continue
             try:
                 semantic = check_document(document, self.__files)
+                semantic += lint_document(document, self.__files, self._lint_config(uri))
             except Exception:
                 log.exception("Semantic analysis failed for %s", uri)
                 semantic = []
@@ -385,8 +396,8 @@ class MALLSPServer(MethodDispatcher):
         if doc is None:
             return None
         try:
-            formatted = format_source(doc.text, load_config(Path(path)))
-        except FormatError as error:
+            formatted = format_source(doc.text, load_config(Path(path)).format)
+        except (FormatError, ConfigError) as error:
             log.info("Not formatting %s: %s", doc.uri, error)
             return None
         if formatted.encode() == doc.text:

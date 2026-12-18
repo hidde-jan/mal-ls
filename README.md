@@ -40,13 +40,46 @@ The style uses two spaces per level, `asset A extends B {` on one line (the brac
 line when the asset has `user info` and the like), `->  ` arrows with aligned continuation lines,
 and one blank line between steps and assets.
 
-Options go in a `.mal-format.toml` file, found by searching upwards from the formatted file, so
-the CLI, CI and every editor agree:
+Options go in the `[format]` table of a `.mal.toml` file, found by searching upwards from the
+formatted file, so the CLI, CI and every editor agree:
 
 ```toml
+[format]
 # Pad the columns of an associations block so they line up (default: false)
 align-associations = true
 ```
+
+## Linting
+
+`malls lint FILE...` prints syntax errors, unknown references and these lint rules, and exits with
+1 if there are warnings or errors. The language server reports the same problems as diagnostics,
+with the rule name as the diagnostic code.
+
+| Rule | Default | Reports |
+|---|---|---|
+| `unused-variable` | warning | a `let` that no loaded file calls |
+| `duplicate-definition` | warning | a variable defined twice in an asset, or an `extends` cycle |
+| `exist-without-precondition` | warning | an `E` or `!E` step without `<-` |
+| `defense-reaches-nothing` | warning | a `#` step without `->` or `+>` |
+| `naming` | hint | assets and categories not in PascalCase; steps, variables and fields not in camelCase |
+
+Set the level of each rule (`off`, `hint`, `info`, `warning` or `error`) in `.mal.toml`:
+
+```toml
+[lint]
+naming = "warning"
+unused-variable = "off"
+```
+
+A comment silences a finding on the next line, or on its own line when it follows the code:
+
+```mal
+// mal-lint-ignore defense-reaches-nothing
+# notPresent
+```
+
+Without rule names, `// mal-lint-ignore` silences every rule. Duplicate steps and assets are
+errors reported by the language server itself, and cannot be silenced.
 
 ## Installation
 ### NeoVim

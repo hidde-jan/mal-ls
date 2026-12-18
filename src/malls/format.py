@@ -7,15 +7,13 @@ input, so formatting can never change the meaning of a file.
 """
 
 import sys
-import tomllib
-from dataclasses import dataclass
 from pathlib import Path
 
 from tree_sitter import Node
 
+from .config import ConfigError, FormatConfig, load_config
 from .lsp.utils import PARSER
 
-CONFIG_NAME = ".mal-format.toml"
 INDENT = "  "
 SET_OPERATORS = {"\\/", "/\\", "-"}
 TTC_OPERATORS = {"+", "-", "*", "/", "^"}
@@ -33,32 +31,6 @@ UNIT_TYPES = {
 
 class FormatError(Exception):
     """The file cannot be formatted, for instance because it has syntax errors."""
-
-
-@dataclass(frozen=True)
-class FormatConfig:
-    # Pads the columns of an `associations` block so they line up
-    align_associations: bool = False
-
-
-def load_config(file: Path) -> FormatConfig:
-    """Reads the `.mal-format.toml` closest to `file`, searching upwards from its directory."""
-    for directory in file.resolve().parents:
-        path = directory / CONFIG_NAME
-        if not path.is_file():
-            continue
-        try:
-            values = tomllib.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
-            raise FormatError(f"cannot read {path}: {error}") from error
-        known = {"align-associations": bool}
-        for key, value in values.items():
-            if key not in known:
-                raise FormatError(f"{path}: unknown option '{key}'")
-            if not isinstance(value, known[key]):
-                raise FormatError(f"{path}: '{key}' must be {known[key].__name__}")
-        return FormatConfig(align_associations=values.get("align-associations", False))
-    return FormatConfig()
 
 
 def format_source(source: bytes, config: FormatConfig = FormatConfig()) -> str:
@@ -419,8 +391,8 @@ def main(argv: list[str]) -> int:
     for path in paths:
         try:
             original = path.read_bytes()
-            formatted = format_source(original, load_config(path))
-        except FormatError as error:
+            formatted = format_source(original, load_config(path).format)
+        except (FormatError, ConfigError) as error:
             print(f"{path}: not formatted, {error}", file=sys.stderr)
             failed = True
             continue

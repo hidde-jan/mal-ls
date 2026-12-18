@@ -156,6 +156,11 @@ def main(args: argparse.Namespace | None = None):
 
         sys.exit(format_main(sys.argv[2:]))
 
+    if not args and sys.argv[1:2] == ["lint"]:
+        from .lint import main as lint_main
+
+        sys.exit(lint_main(sys.argv[2:]))
+
     if not args:
         parser = argparse.ArgumentParser()
         configure_argument_parser(parser)
