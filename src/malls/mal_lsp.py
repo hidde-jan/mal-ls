@@ -383,7 +383,9 @@ class MALLSPServer(MethodDispatcher):
         if doc is None:
             return None
         try:
-            formatted = format_source(doc.text)
+            # Not part of the LSP spec: clients may add custom properties to the options
+            options = params.get("options") or {}
+            formatted = format_source(doc.text, bool(options.get("alignAssociations")))
         except FormatError as error:
             log.info("Not formatting %s: %s", doc.uri, error)
             return None

@@ -32,13 +32,16 @@ class FormatError(Exception):
     """The file cannot be formatted, for instance because it has syntax errors."""
 
 
-def format_source(source: bytes) -> str:
-    """Returns the formatted source, or raises `FormatError` if it cannot be formatted safely."""
+def format_source(source: bytes, align_associations: bool = False) -> str:
+    """Returns the formatted source, or raises `FormatError` if it cannot be formatted safely.
+
+    With `align_associations`, the columns of an `associations` block are padded to line up.
+    """
     tree = PARSER.parse(source)
     if tree.root_node.has_error:
         raise FormatError("the file has syntax errors")
 
-    printer = Printer(source)
+    printer = Printer(source, align_associations)
     formatted = printer.format(tree.root_node)
 
     reparsed = PARSER.parse(formatted.encode())
@@ -83,8 +86,9 @@ def join_tokens(node: Node, spaced: set[str]) -> str:
 
 
 class Printer:
-    def __init__(self, source: bytes):
+    def __init__(self, source: bytes, align_associations: bool = False):
         self.source = source
+        self.align_associations = align_associations
         self.lines: list[str] = []
         # row of the last source node that was printed, to keep a blank line between nodes
         self.last_row = -1
@@ -335,7 +339,10 @@ class Printer:
         self.emit(depth, "associations {")
         associations = [c for c in node.children if c.type == "association"]
         rows = [self.association_columns(a) for a in associations]
-        widths = [max((len(row[i]) for row in rows), default=0) for i in range(8)]
+        widths = [
+            max((len(row[i]) for row in rows), default=0) if self.align_associations else 0
+            for i in range(8)
+        ]
         self.aligned = dict(zip((a.id for a in associations), rows, strict=True))
         self.widths = widths
         children = [c for c in node.children if c.type in ("comment", "association")]
@@ -379,14 +386,16 @@ def iterate_leaves(node: Node):
 
 
 def main(argv: list[str]) -> int:
-    """`malls format [--check] FILE...`: rewrites the files, or only reports with `--check`."""
+    """`malls format [--check] [--align-associations] FILE...`: rewrites the files, or only
+    reports with `--check`."""
     check = "--check" in argv
-    paths = [Path(arg) for arg in argv if arg != "--check"]
+    align = "--align-associations" in argv
+    paths = [Path(arg) for arg in argv if not arg.startswith("--")]
     failed = False
     for path in paths:
         try:
             original = path.read_bytes()
-            formatted = format_source(original)
+            formatted = format_source(original, align)
         except FormatError as error:
             print(f"{path}: not formatted, {error}", file=sys.stderr)
             failed = True

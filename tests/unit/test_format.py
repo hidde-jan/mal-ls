@@ -55,15 +55,26 @@ category C {
 }
 
 associations {
-  A     [fa] * <-- Long --> 0..1 [fb] B
+  A [fa] * <-- Long --> 0..1 [fb] B
+    user info: "Meta."
+  Short [f] 1 <-- N --> * [g] C
+}
+"""
+
+ALIGNED = """  A     [fa] * <-- Long --> 0..1 [fb] B
     user info: "Meta."
   Short [f]  1 <-- N    --> *    [g]  C
-}
 """
 
 
 def test_layout():
     assert format_source(MESSY) == EXPECTED
+
+
+def test_associations_can_be_aligned():
+    aligned = format_source(MESSY, align_associations=True)
+    assert ALIGNED in aligned
+    assert format_source(aligned.encode(), align_associations=True) == aligned
 
 
 def test_formatting_is_idempotent():
