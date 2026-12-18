@@ -30,6 +30,16 @@ To configure what files are used to read from/write to, run `uv run malls --stdi
 
 Other start-up arguments, namely related to logging, can be found using `uv run malls -h`
 
+## Formatting
+
+`malls format FILE...` rewrites MAL files, and `malls format --check FILE...` only reports files
+that would change (exit code 1), for use in CI. The server also formats documents through
+`textDocument/formatting`. Files with syntax errors are never touched.
+
+The style uses two spaces per level, `asset A extends B {` on one line (the brace moves to its own
+line when the asset has `user info` and the like), `->  ` arrows with aligned continuation lines,
+aligned associations, and one blank line between steps and assets.
+
 ## Installation
 ### NeoVim
 1. Install the server via pip, for example locally:

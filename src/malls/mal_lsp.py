@@ -7,6 +7,7 @@ from pylsp_jsonrpc.endpoint import Endpoint
 from pylsp_jsonrpc.streams import JsonRpcStreamReader, JsonRpcStreamWriter
 from tree_sitter import Language, Parser
 
+from .format import FormatError, format_source
 from .lsp import enums, models
 from .lsp.classes import Document
 from .lsp.enums import ErrorCodes, MarkupKind, PositionEncodingKind, TraceValue
@@ -118,6 +119,7 @@ class MALLSPServer(MethodDispatcher):
             "codeActionProvider": {"codeActionKinds": ["quickfix"]},
             "hoverProvider": True,
             "documentLinkProvider": {"resolveProvider": False},
+            "documentFormattingProvider": True,
         }
 
         log.debug("Server capabilities: %s", capabilities)
@@ -374,6 +376,22 @@ class MALLSPServer(MethodDispatcher):
                     }
                 )
         return actions
+
+    def m_text_document__formatting(self, **params: dict | None) -> list | None:
+        """Formats the whole document. Files with syntax errors are left alone."""
+        doc = self.__files.get(uri_to_path(params["textDocument"]["uri"]))
+        if doc is None:
+            return None
+        try:
+            formatted = format_source(doc.text)
+        except FormatError as error:
+            log.info("Not formatting %s: %s", doc.uri, error)
+            return None
+        if formatted.encode() == doc.text:
+            return []
+        lines = doc.text.decode().split("\n")
+        end = {"line": len(lines) - 1, "character": len(lines[-1].encode("utf-16-le")) // 2}
+        return [{"range": {"start": {"line": 0, "character": 0}, "end": end}, "newText": formatted}]
 
     def m_text_document__document_link(self, **params: dict | None) -> list:
         """Makes the files in include declarations clickable."""

@@ -151,6 +151,11 @@ def configure_logging(args: argparse.Namespace) -> None:
 
 
 def main(args: argparse.Namespace | None = None):
+    if not args and sys.argv[1:2] == ["format"]:
+        from .format import main as format_main
+
+        sys.exit(format_main(sys.argv[2:]))
+
     if not args:
         parser = argparse.ArgumentParser()
         configure_argument_parser(parser)
