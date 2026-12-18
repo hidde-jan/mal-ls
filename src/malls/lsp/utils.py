@@ -243,7 +243,7 @@ def build_markdown_signature(node: Node) -> str:
     if node.type == "association":
         # leave out the meta information that can follow the association
         right_id = node.child_by_field_name("right_id")
-        declaration = text[: right_id.end_byte - node.start_byte]
+        declaration = " ".join(text[: right_id.end_byte - node.start_byte].split())
     elif node.type in ("asset_declaration", "category_declaration"):
         # the header up to the meta information or body, on a single line
         meta_ids = {meta.id for meta in node.children_by_field_name("meta")}

@@ -171,3 +171,25 @@ associations {
         node, _, symbol = position_to_node(document.tree, document.text, position)
         definition, _ = find_symbol_definition(node, symbol, "/fake/model.mal", storage)
         assert definition.child_by_field_name("id").text == b"A"
+
+
+def test_association_signature_collapses_whitespace(utf8_mal_parser: Parser):
+    source = b"""category C {
+    asset A {
+        | x
+    }
+    asset B {
+        | y
+            -> owner.x
+    }
+}
+associations {
+    B     [owner]      *   <--   Owning   -->   *    [owned]     A
+        user info: "B owns A."
+}
+"""
+    storage = make_storage(utf8_mal_parser, source)
+    line = source.decode().split("\n")[10]
+    position = Position(line=10, character=line.index("owner") + 1)
+    hover = get_hover_info(storage["/fake/model.mal"], position, storage)
+    assert "B [owner] * <-- Owning --> * [owned] A" in hover
