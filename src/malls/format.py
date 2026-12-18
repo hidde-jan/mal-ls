@@ -7,12 +7,15 @@ input, so formatting can never change the meaning of a file.
 """
 
 import sys
+import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 
 from tree_sitter import Node
 
 from .lsp.utils import PARSER
 
+CONFIG_NAME = ".mal-format.toml"
 INDENT = "  "
 SET_OPERATORS = {"\\/", "/\\", "-"}
 TTC_OPERATORS = {"+", "-", "*", "/", "^"}
@@ -32,16 +35,39 @@ class FormatError(Exception):
     """The file cannot be formatted, for instance because it has syntax errors."""
 
 
-def format_source(source: bytes, align_associations: bool = False) -> str:
-    """Returns the formatted source, or raises `FormatError` if it cannot be formatted safely.
+@dataclass(frozen=True)
+class FormatConfig:
+    # Pads the columns of an `associations` block so they line up
+    align_associations: bool = False
 
-    With `align_associations`, the columns of an `associations` block are padded to line up.
-    """
+
+def load_config(file: Path) -> FormatConfig:
+    """Reads the `.mal-format.toml` closest to `file`, searching upwards from its directory."""
+    for directory in file.resolve().parents:
+        path = directory / CONFIG_NAME
+        if not path.is_file():
+            continue
+        try:
+            values = tomllib.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+            raise FormatError(f"cannot read {path}: {error}") from error
+        known = {"align-associations": bool}
+        for key, value in values.items():
+            if key not in known:
+                raise FormatError(f"{path}: unknown option '{key}'")
+            if not isinstance(value, known[key]):
+                raise FormatError(f"{path}: '{key}' must be {known[key].__name__}")
+        return FormatConfig(align_associations=values.get("align-associations", False))
+    return FormatConfig()
+
+
+def format_source(source: bytes, config: FormatConfig = FormatConfig()) -> str:
+    """Returns the formatted source, or raises `FormatError` if it cannot be formatted safely."""
     tree = PARSER.parse(source)
     if tree.root_node.has_error:
         raise FormatError("the file has syntax errors")
 
-    printer = Printer(source, align_associations)
+    printer = Printer(source, config)
     formatted = printer.format(tree.root_node)
 
     reparsed = PARSER.parse(formatted.encode())
@@ -86,9 +112,9 @@ def join_tokens(node: Node, spaced: set[str]) -> str:
 
 
 class Printer:
-    def __init__(self, source: bytes, align_associations: bool = False):
+    def __init__(self, source: bytes, config: FormatConfig):
         self.source = source
-        self.align_associations = align_associations
+        self.config = config
         self.lines: list[str] = []
         # row of the last source node that was printed, to keep a blank line between nodes
         self.last_row = -1
@@ -340,7 +366,7 @@ class Printer:
         associations = [c for c in node.children if c.type == "association"]
         rows = [self.association_columns(a) for a in associations]
         widths = [
-            max((len(row[i]) for row in rows), default=0) if self.align_associations else 0
+            max((len(row[i]) for row in rows), default=0) if self.config.align_associations else 0
             for i in range(8)
         ]
         self.aligned = dict(zip((a.id for a in associations), rows, strict=True))
@@ -386,16 +412,14 @@ def iterate_leaves(node: Node):
 
 
 def main(argv: list[str]) -> int:
-    """`malls format [--check] [--align-associations] FILE...`: rewrites the files, or only
-    reports with `--check`."""
+    """`malls format [--check] FILE...`: rewrites the files, or only reports with `--check`."""
     check = "--check" in argv
-    align = "--align-associations" in argv
-    paths = [Path(arg) for arg in argv if not arg.startswith("--")]
+    paths = [Path(arg) for arg in argv if arg != "--check"]
     failed = False
     for path in paths:
         try:
             original = path.read_bytes()
-            formatted = format_source(original, align)
+            formatted = format_source(original, load_config(path))
         except FormatError as error:
             print(f"{path}: not formatted, {error}", file=sys.stderr)
             failed = True

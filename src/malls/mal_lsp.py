@@ -1,5 +1,6 @@
 import logging
 import typing
+from pathlib import Path
 
 import tree_sitter_mal as ts_mal
 from pylsp_jsonrpc.dispatchers import MethodDispatcher, _method_to_string
@@ -7,7 +8,7 @@ from pylsp_jsonrpc.endpoint import Endpoint
 from pylsp_jsonrpc.streams import JsonRpcStreamReader, JsonRpcStreamWriter
 from tree_sitter import Language, Parser
 
-from .format import FormatError, format_source
+from .format import FormatError, format_source, load_config
 from .lsp import enums, models
 from .lsp.classes import Document
 from .lsp.enums import ErrorCodes, MarkupKind, PositionEncodingKind, TraceValue
@@ -379,13 +380,12 @@ class MALLSPServer(MethodDispatcher):
 
     def m_text_document__formatting(self, **params: dict | None) -> list | None:
         """Formats the whole document. Files with syntax errors are left alone."""
-        doc = self.__files.get(uri_to_path(params["textDocument"]["uri"]))
+        path = uri_to_path(params["textDocument"]["uri"])
+        doc = self.__files.get(path)
         if doc is None:
             return None
         try:
-            # Not part of the LSP spec: clients may add custom properties to the options
-            options = params.get("options") or {}
-            formatted = format_source(doc.text, bool(options.get("alignAssociations")))
+            formatted = format_source(doc.text, load_config(Path(path)))
         except FormatError as error:
             log.info("Not formatting %s: %s", doc.uri, error)
             return None

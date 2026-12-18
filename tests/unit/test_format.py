@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from malls.format import FormatError, format_source
+from malls.format import CONFIG_NAME, FormatConfig, FormatError, format_source, load_config
 
 MESSY = b"""#id:   "x"
 include "a.mal"
@@ -72,9 +72,25 @@ def test_layout():
 
 
 def test_associations_can_be_aligned():
-    aligned = format_source(MESSY, align_associations=True)
+    config = FormatConfig(align_associations=True)
+    aligned = format_source(MESSY, config)
     assert ALIGNED in aligned
-    assert format_source(aligned.encode(), align_associations=True) == aligned
+    assert format_source(aligned.encode(), config) == aligned
+
+
+def test_config_is_found_in_parent_directories(tmp_path):
+    (tmp_path / CONFIG_NAME).write_text("align-associations = true\n")
+    nested = tmp_path / "a" / "b"
+    nested.mkdir(parents=True)
+    assert load_config(nested / "x.mal").align_associations
+    assert not load_config(Path(tmp_path.anchor) / "x.mal").align_associations
+
+
+@pytest.mark.parametrize("content", ["align = true", "align-associations = 1", "= ="])
+def test_invalid_config_is_rejected(tmp_path, content):
+    (tmp_path / CONFIG_NAME).write_text(content)
+    with pytest.raises(FormatError):
+        load_config(tmp_path / "x.mal")
 
 
 def test_formatting_is_idempotent():

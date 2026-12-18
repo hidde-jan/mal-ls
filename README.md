@@ -38,9 +38,15 @@ that would change (exit code 1), for use in CI. The server also formats document
 
 The style uses two spaces per level, `asset A extends B {` on one line (the brace moves to its own
 line when the asset has `user info` and the like), `->  ` arrows with aligned continuation lines,
-and one blank line between steps and assets. Association columns are only aligned with
-`--align-associations` (CLI) or the `alignAssociations` formatting option (LSP; the VS Code
-extension exposes it as the `mal.format.alignAssociations` setting).
+and one blank line between steps and assets.
+
+Options go in a `.mal-format.toml` file, found by searching upwards from the formatted file, so
+the CLI, CI and every editor agree:
+
+```toml
+# Pad the columns of an associations block so they line up (default: false)
+align-associations = true
+```
 
 ## Installation
 ### NeoVim
