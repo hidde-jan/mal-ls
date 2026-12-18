@@ -4,6 +4,7 @@ from malls.lsp.classes import Document
 from malls.lsp.models import Position
 from malls.lsp.utils import get_completion_list, get_document_links, get_hover_info
 from malls.ts.semantic import check_document
+from malls.ts.utils import find_symbol_definition, position_to_node
 
 SOURCE = b"""
 category Cat {
@@ -143,3 +144,30 @@ def test_include_links_point_to_existing_files(tmp_path, utf8_mal_parser: Parser
     assert links[0]["target"].endswith("/other.mal")
     assert links[0]["range"]["start"] == {"line": 0, "character": 9}
     assert links[0]["range"]["end"] == {"line": 0, "character": 18}
+
+
+def test_hover_and_definition_on_right_side_of_set_operation(utf8_mal_parser: Parser):
+    source = b"""category C {
+    asset A {
+        | x
+    }
+    asset B {
+        let both = (first \\/ second)
+        | go
+            -> both().x
+    }
+}
+associations {
+    B [b1] * <-- L1 --> * [first] A
+    B [b2] * <-- L2 --> * [second] A
+}
+"""
+    storage = make_storage(utf8_mal_parser, source)
+    document = storage["/fake/model.mal"]
+    line = source.decode().split("\n")[5]
+    for field in ("first", "second"):
+        position = Position(line=5, character=line.index(field) + 1)
+        assert "asset A" in get_hover_info(document, position, storage)
+        node, _, symbol = position_to_node(document.tree, document.text, position)
+        definition, _ = find_symbol_definition(node, symbol, "/fake/model.mal", storage)
+        assert definition.child_by_field_name("id").text == b"A"

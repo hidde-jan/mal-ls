@@ -1110,6 +1110,15 @@ def find_symbol_definition_association(
 def find_symbol_definition(
     node: Node, symbol: str, document_uri: str = None, storage: list = None
 ) -> (Node, str):
+    field = find_field_target(node, symbol, document_uri, storage)
+    if field is not None:
+        return field
+    return find_symbol_definition_by_ancestor(node, symbol, document_uri, storage)
+
+
+def find_symbol_definition_by_ancestor(
+    node: Node, symbol: str, document_uri: str = None, storage: list = None
+) -> (Node, str):
     """
     Given a node and a symbol, this function will find the point
     where that symbol is defined.
@@ -1255,30 +1264,52 @@ def find_documented_node_asset_variable_substitution(
     )
 
 
-def find_typed_field(node: Node, symbol: str, document_uri: str, storage: dict):
-    """
-    In `field[Type]`, the field is hovered like any other field, even though
-    `visit_expr` collapses the expression to the type.
+def find_field_target(node: Node, symbol: str, document_uri: str, storage: dict):
+    r"""
+    Finds the asset a field refers to, for the places where `visit_expr` would not
+    reach the field: `field[Type]`, which collapses to the type, and the right side
+    of a set operation like `(a \/ b)`, which only follows the left side.
     Returns None when the node is not such a field.
     """
-    type_expr = node.parent
-    if type_expr is None or type_expr.type != "asset_expr_type":
-        return None
-    if type_expr.child_by_field_name("expression") != node:
+    owner = node.parent
+    if owner is None:
         return None
 
-    # the fields that lead to this one, e.g. `a.b` in `a.b.field[Type]`
-    chain = []
-    outer = type_expr.parent
-    if (
-        outer is not None
-        and outer.type == "asset_expr_binop"
-        and outer.child_by_field_name("right") == type_expr
-        and outer.child_by_field_name("operator").text == b"."
+    if owner.type == "asset_expr_type" and owner.child_by_field_name("expression") == node:
+        branch = owner
+        remaining = [node.text]
+    elif (
+        owner.type == "asset_expr_binop"
+        and owner.child_by_field_name("operator").text != b"."
+        and owner.child_by_field_name("right") == node
     ):
-        visit_expr(expr_cursor(outer.child_by_field_name("left")), chain, document_uri, storage)
-    chain.append(node.text)
-    return find_asset_from_expr(node, symbol, document_uri, storage, chain)
+        branch = owner
+        remaining = []
+        visit_expr(
+            node.walk() if not node.children else expr_cursor(node),
+            remaining,
+            document_uri,
+            storage,
+        )
+        if symbol not in remaining:
+            return None
+        remaining = remaining[: remaining.index(symbol) + 1]
+    else:
+        return None
+
+    # the fields that lead to this one, e.g. `a.b` in `a.b.(c \/ field)`
+    while branch.parent is not None and branch.parent.type == "asset_expr":
+        branch = branch.parent
+    chain = []
+    parent = branch.parent
+    if (
+        parent is not None
+        and parent.type == "asset_expr_binop"
+        and parent.child_by_field_name("right") == branch
+        and parent.child_by_field_name("operator").text == b"."
+    ):
+        visit_expr(expr_cursor(parent.child_by_field_name("left")), chain, document_uri, storage)
+    return find_asset_from_expr(node, symbol, document_uri, storage, chain + remaining)
 
 
 def find_documented_node(
@@ -1296,8 +1327,8 @@ def find_documented_node(
 
     original_position = (node.start_point, node.end_point)
 
-    if (typed_field := find_typed_field(node, symbol, document_uri, storage)) is not None:
-        return typed_field
+    if (field := find_field_target(node, symbol, document_uri, storage)) is not None:
+        return field
 
     while node is not None:
         match node.type:
